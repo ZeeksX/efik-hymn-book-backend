@@ -4,6 +4,7 @@ const verseSchema = new Schema(
   {
     number: { type: Number, required: true, min: 1 },
     lines: [{ type: String, required: true }],
+    part: { type: String },
   },
   { _id: false },
 );
@@ -22,7 +23,9 @@ const hymnSchema = new Schema(
     title: { type: String, required: true, trim: true },
     alternateTitle: { type: String },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    category: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
+    category: { type: Schema.Types.ObjectId, ref: 'Category', required: false },
+    hasChorus: { type: Boolean, default: false },
+    parts: { type: [String], default: null },
     verses: [verseSchema],
     chorus: chorusSchema,
     tags: [{ type: String, lowercase: true }],

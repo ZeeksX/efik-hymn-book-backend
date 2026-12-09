@@ -1,17 +1,26 @@
 import { z } from 'zod';
 
-export const hymnVerseSchema = z.object({
+const efikVerseBlockSchema = z.object({
+  type: z.literal('verse').optional(),
   number: z.number().int().positive(),
-  lines: z.array(z.string().min(1)).min(1),
+  lines: z.array(z.string()).min(1),
+  part: z.string().optional(),
 });
 
-export const hymnCreateSchema = z.object({
+const efikChorusBlockSchema = z.object({
+  type: z.literal('chorus'),
+  lines: z.array(z.string()).min(1),
+  part: z.string().optional(),
+});
+
+export const hymnUpsertSchema = z.object({
   body: z.object({
     number: z.number().int().positive(),
     title: z.string().min(1),
     alternateTitle: z.string().optional(),
-    category: z.string().min(1),
-    verses: z.array(hymnVerseSchema).min(1),
+    hasChorus: z.boolean().optional(),
+    parts: z.array(z.string()).nullable().optional(),
+    verses: z.array(z.union([efikChorusBlockSchema, efikVerseBlockSchema])).min(1),
     chorus: z
       .object({
         label: z.string().optional(),
@@ -19,16 +28,15 @@ export const hymnCreateSchema = z.object({
       })
       .optional(),
     tags: z.array(z.string()).optional(),
-    status: z.enum(['draft', 'published', 'archived']).default('draft'),
-    metadata: z
-      .object({
-        author: z.string().optional(),
-        composer: z.string().optional(),
-        source: z.string().optional(),
-        year: z.number().int().optional(),
-      })
-      .optional(),
+    status: z.enum(['draft', 'published', 'archived']).default('published'),
   }),
+});
+
+export const hymnUpdateByNumberSchema = z.object({
+  params: z.object({
+    number: z.coerce.number().int().positive(),
+  }),
+  body: hymnUpsertSchema.shape.body,
 });
 
 export const hymnQuerySchema = z.object({

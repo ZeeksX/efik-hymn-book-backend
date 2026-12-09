@@ -59,12 +59,12 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate';
 import { validate } from '../../middleware/validate';
-import { loginSchema, refreshSchema, registerSchema } from './auth.schema';
-import { loginController, logoutController, meController, refreshController, registerController } from './auth.controller';
+import { loginSchema, refreshSchema } from './auth.schema';
+import { loginController, logoutController, meController, refreshController } from './auth.controller';
 
 const router = Router();
 
-router.post('/register', validate(registerSchema), registerController);
+// Regular users do not need to sign in; only administrators authenticate here.
 router.post('/login', validate(loginSchema), loginController);
 router.post('/refresh', validate(refreshSchema), refreshController);
 router.post('/logout', authenticate, logoutController);

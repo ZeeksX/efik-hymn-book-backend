@@ -9,7 +9,7 @@ const userSchema = new Schema(
     avatarUrl: { type: String },
     role: {
       type: String,
-      enum: ['user', 'editor', 'admin'],
+      enum: ['user', 'admin'],
       default: 'user',
     },
     status: {

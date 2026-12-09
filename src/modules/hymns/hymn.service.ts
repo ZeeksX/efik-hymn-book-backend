@@ -143,30 +143,100 @@ export const searchHymns = async (query: string) => {
   }));
 };
 
-export const createHymn = async (payload: Record<string, unknown>, userId?: string) => {
-  const category = await Category.findById(payload.category);
-  if (!category) {
-    throw new NotFoundError('Category not found.', 'CATEGORY_NOT_FOUND');
+interface RawVerseOrChorusBlock {
+  type?: 'verse' | 'chorus';
+  number?: number;
+  lines: string[];
+  part?: string;
+}
+
+const normalizeHymnPayload = (payload: Record<string, unknown>) => {
+  const title = String(payload.title ?? '').trim();
+  const number = Number(payload.number);
+  const rawBlocks = (payload.verses as RawVerseOrChorusBlock[] | undefined) ?? [];
+
+  const verses: { number: number; lines: string[]; part?: string }[] = [];
+  let chorus: { label?: string; lines: string[] } | undefined = payload.chorus as
+    | { label?: string; lines: string[] }
+    | undefined;
+
+  let verseCounter = 1;
+  for (const block of rawBlocks) {
+    if (block.type === 'chorus') {
+      chorus = { label: 'Chorus', lines: block.lines };
+    } else {
+      verses.push({
+        number: block.number ?? verseCounter,
+        lines: block.lines,
+        ...(block.part ? { part: block.part } : {}),
+      });
+      verseCounter += 1;
+    }
   }
 
-  const title = String(payload.title ?? '');
-  const number = Number(payload.number);
-  const slug = slugify(`${number} ${title}`);
+  const allLines = [
+    title,
+    ...verses.flatMap((v) => v.lines),
+    ...(chorus?.lines ?? []),
+  ];
 
-  const existing = await Hymn.findOne({ number });
+  return {
+    number,
+    title,
+    slug: slugify(`${number} ${title}`),
+    hasChorus: Boolean(payload.hasChorus ?? chorus),
+    parts: (payload.parts as string[] | null | undefined) ?? null,
+    verses,
+    ...(chorus ? { chorus } : { chorus: undefined }),
+    status: (payload.status as 'draft' | 'published' | 'archived' | undefined) ?? 'published',
+    searchTitle: normalizeSearchText(title),
+    searchText: normalizeSearchText(allLines.join(' ')),
+  };
+};
+
+export const createHymn = async (payload: Record<string, unknown>, userId?: string) => {
+  const normalized = normalizeHymnPayload(payload);
+  const existing = await Hymn.findOne({ number: normalized.number });
   if (existing) {
-    throw new Error('Hymn number already exists');
+    throw new Error(`Hymn ${normalized.number} already exists`);
   }
 
   const hymn = await Hymn.create({
-    ...payload,
-    category: category._id,
-    slug,
-    searchTitle: normalizeSearchText(title),
-    searchText: normalizeSearchText((payload.verses as Array<Record<string, unknown>> ?? []).map((verse) => (verse as Record<string, unknown>).lines ?? []).join(' ')),
+    ...normalized,
     createdBy: userId,
     updatedBy: userId,
   });
 
   return hymn;
+};
+
+export const upsertHymnByNumber = async (
+  number: number,
+  payload: Record<string, unknown>,
+  userId?: string,
+) => {
+  const normalized = normalizeHymnPayload({ ...payload, number });
+  const hymn = await Hymn.findOneAndUpdate(
+    { number },
+    {
+      $set: {
+        ...normalized,
+        updatedBy: userId,
+      },
+      $setOnInsert: {
+        createdBy: userId,
+      },
+    },
+    { new: true, upsert: true, runValidators: true },
+  );
+
+  return hymn;
+};
+
+export const deleteHymnByNumber = async (number: number) => {
+  const deleted = await Hymn.findOneAndDelete({ number });
+  if (!deleted) {
+    throw new NotFoundError('The requested hymn could not be found.', 'HYMN_NOT_FOUND');
+  }
+  return { number };
 };

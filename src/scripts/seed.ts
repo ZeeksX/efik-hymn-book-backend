@@ -1,9 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import argon2 from 'argon2';
 import { connectDatabase } from '../config/database';
-import Category from '../modules/categories/category.model';
 import User from '../modules/users/user.model';
 import Hymn from '../modules/hymns/hymn.model';
+import Correction from '../modules/corrections/correction.model';
 import { env } from '../config/env';
+import { normalizeSearchText, slugify } from '../shared/utils/normalize';
+
+interface RawEfikBook {
+  hymns: Array<{
+    number: number;
+    title: string;
+    hasChorus: boolean;
+    parts: string[] | null;
+    verses: Array<
+      | { type: 'verse'; number: number; lines: string[]; part?: string }
+      | { type: 'chorus'; lines: string[]; part?: string }
+    >;
+  }>;
+}
 
 const seed = async (): Promise<void> => {
   if (env.NODE_ENV === 'production') {
@@ -13,12 +29,12 @@ const seed = async (): Promise<void> => {
   await connectDatabase();
 
   await User.deleteMany({});
-  await Category.deleteMany({});
   await Hymn.deleteMany({});
+  await Correction.deleteMany({});
 
   const adminPasswordHash = await argon2.hash('Admin123!');
-  const editorPasswordHash = await argon2.hash('Editor123!');
 
+  // Only two roles exist (admin and user); regular users do not sign in.
   const admin = await User.create({
     name: 'System Admin',
     email: 'admin@efik.local',
@@ -29,68 +45,44 @@ const seed = async (): Promise<void> => {
     emailVerified: true,
   });
 
-  await User.create({
-    name: 'Editor User',
-    email: 'editor@efik.local',
-    emailNormalized: 'editor@efik.local',
-    passwordHash: editorPasswordHash,
-    role: 'editor',
-    status: 'active',
-    emailVerified: true,
+  const dataPath = path.resolve(__dirname, '../../data/efik-hymns.json');
+  const raw = JSON.parse(fs.readFileSync(dataPath, 'utf-8')) as RawEfikBook;
+
+  const docs = raw.hymns.map((h) => {
+    const verses = h.verses
+      .filter((b): b is { type: 'verse'; number: number; lines: string[]; part?: string } => b.type === 'verse')
+      .map((v) => ({
+        number: v.number,
+        lines: v.lines,
+        ...(v.part ? { part: v.part } : {}),
+      }));
+
+    const chorusBlock = h.verses.find((b) => b.type === 'chorus');
+    const allText = [
+      h.title,
+      ...verses.flatMap((v) => v.lines),
+      ...(chorusBlock?.lines ?? []),
+    ].join(' ');
+
+    return {
+      number: h.number,
+      title: h.title,
+      slug: slugify(`${h.number} ${h.title}`),
+      hasChorus: Boolean(h.hasChorus),
+      parts: h.parts,
+      verses,
+      ...(chorusBlock ? { chorus: { label: 'Chorus', lines: chorusBlock.lines } } : {}),
+      status: 'published' as const,
+      searchTitle: normalizeSearchText(h.title),
+      searchText: normalizeSearchText(allText),
+      createdBy: admin._id,
+      updatedBy: admin._id,
+    };
   });
 
-  const categories = await Category.insertMany([
-    { name: 'Praise', slug: 'praise', description: 'Songs of praise and thanksgiving.', order: 1 },
-    { name: 'Worship', slug: 'worship', description: 'Worship-focused hymns.', order: 2 },
-    { name: 'Prayer', slug: 'prayer', description: 'Prayerful hymns.', order: 3 },
-    { name: 'Children', slug: 'children', description: 'Hymns for children.', order: 4 },
-  ]);
+  await Hymn.insertMany(docs);
 
-  const praiseCategory = categories[0];
-
-  await Hymn.insertMany([
-    {
-      number: 1,
-      title: 'Abasi',
-      slug: '1-abasi',
-      category: praiseCategory._id,
-      verses: [{ number: 1, lines: ['Abasi, emi nte ke', 'Abasi, emi nte ke'] }],
-      tags: ['praise', 'worship'],
-      status: 'published',
-      searchTitle: 'abasi',
-      searchText: 'abasi emi nte ke',
-      createdBy: admin._id,
-      updatedBy: admin._id,
-    },
-    {
-      number: 2,
-      title: 'Nyin Edi',
-      slug: '2-nyin-edi',
-      category: praiseCategory._id,
-      verses: [{ number: 1, lines: ['Nyin edi, Nyin edi', 'Nyin edi, Nyin edi'] }],
-      tags: ['praise'],
-      status: 'published',
-      searchTitle: 'nyin edi',
-      searchText: 'nyin edi nyin edi',
-      createdBy: admin._id,
-      updatedBy: admin._id,
-    },
-    {
-      number: 3,
-      title: 'Prayer of the Saints',
-      slug: '3-prayer-of-the-saints',
-      category: categories[2]._id,
-      verses: [{ number: 1, lines: ['We pray to the Lord', 'We lift our voices'] }],
-      tags: ['prayer'],
-      status: 'draft',
-      searchTitle: 'prayer of the saints',
-      searchText: 'we pray to the lord we lift our voices',
-      createdBy: admin._id,
-      updatedBy: admin._id,
-    },
-  ]);
-
-  console.log('Seeded development data successfully.');
+  console.log(`Seeded admin user and ${docs.length} Efik hymns successfully.`);
   process.exit(0);
 };
 
